@@ -85,3 +85,15 @@ def test_demo_runs_and_shows_the_breaker(capsys: pytest.CaptureFixture[str]) -> 
         and "primary provider calls: 2" in out
         and "backup provider calls: 3" in out
     )
+
+
+@pytest.mark.parametrize("field", ["provider_timeout_s", "breaker_cooldown_s"])
+@pytest.mark.parametrize("bad", [float("nan"), float("inf"), float("-inf")])
+def test_settings_reject_non_finite_timeouts(field: str, bad: float) -> None:
+    with pytest.raises(ValueError, match="finite"):
+        Settings(**{field: bad})  # type: ignore[arg-type]
+
+
+def test_settings_accept_finite_boundary_timeouts() -> None:
+    settings = Settings(provider_timeout_s=0.001, breaker_cooldown_s=0)
+    assert settings.breaker_cooldown_s == 0
