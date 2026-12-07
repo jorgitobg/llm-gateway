@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import math
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 
@@ -30,6 +31,8 @@ class Settings:
                 raise ValueError(f"unknown provider: {name}")
         if self.max_prompt_chars < 1 or self.max_output_chars < 1 or self.max_output_tokens < 1:
             raise ValueError("limits must be positive")
+        if not math.isfinite(self.provider_timeout_s) or not math.isfinite(self.breaker_cooldown_s):
+            raise ValueError("timeouts must be finite")
         if self.provider_timeout_s <= 0 or self.breaker_cooldown_s < 0:
             raise ValueError("timeouts must be positive")
         # retry_* are validated by RetryPolicy when the chain is built
