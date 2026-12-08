@@ -7,6 +7,29 @@ from dataclasses import dataclass, field
 KNOWN_PROVIDERS = ("fake", "openai-compatible")
 
 
+_INT_FIELDS = ("max_prompt_chars", "max_output_chars", "max_output_tokens", "breaker_threshold")
+
+
+def _env_float(env: Mapping[str, str], key: str, default: float) -> float:
+    raw = env.get(key)
+    if raw is None:
+        return default
+    try:
+        value = float(raw)
+    except ValueError:
+        raise ValueError(f"{key} must be a number") from None
+    if not math.isfinite(value):
+        raise ValueError(f"{key} must be finite")
+    return value
+
+
+def _env_int(env: Mapping[str, str], key: str, default: int) -> int:
+    value = _env_float(env, key, float(default))
+    if not value.is_integer():
+        raise ValueError(f"{key} must be a whole number")
+    return int(value)
+
+
 @dataclass(frozen=True, slots=True)
 class Settings:
     providers: tuple[str, ...] = ("fake",)
@@ -29,6 +52,10 @@ class Settings:
         for name in self.providers:
             if name not in KNOWN_PROVIDERS:
                 raise ValueError(f"unknown provider: {name}")
+        for name in _INT_FIELDS:
+            value = getattr(self, name)
+            if isinstance(value, bool) or not isinstance(value, int):
+                raise ValueError(f"{name} must be an integer")
         if self.max_prompt_chars < 1 or self.max_output_chars < 1 or self.max_output_tokens < 1:
             raise ValueError("limits must be positive")
         if not math.isfinite(self.provider_timeout_s) or not math.isfinite(self.breaker_cooldown_s):
@@ -50,26 +77,21 @@ class Settings:
 
     @classmethod
     def from_env(cls, env: Mapping[str, str]) -> Settings:
-        def num(key: str, default: float) -> float:
-            raw = env.get(key)
-            return default if raw is None else float(raw)
-
         raw_providers = env.get("LLM_GATEWAY_PROVIDERS", "fake")
         providers = tuple(p.strip() for p in raw_providers.split(",") if p.strip())
+        deadline_raw = env.get("LLM_GATEWAY_RETRY_DEADLINE_S")
         return cls(
             providers=providers,
-            max_prompt_chars=int(num("LLM_GATEWAY_MAX_PROMPT_CHARS", 8000)),
-            max_output_chars=int(num("LLM_GATEWAY_MAX_OUTPUT_CHARS", 4000)),
-            max_output_tokens=int(num("LLM_GATEWAY_MAX_OUTPUT_TOKENS", 512)),
-            provider_timeout_s=num("LLM_GATEWAY_PROVIDER_TIMEOUT_S", 10.0),
-            breaker_threshold=int(num("LLM_GATEWAY_BREAKER_THRESHOLD", 3)),
-            breaker_cooldown_s=num("LLM_GATEWAY_BREAKER_COOLDOWN_S", 30.0),
-            retry_attempts=int(env.get("LLM_GATEWAY_RETRY_ATTEMPTS", "1")),
-            retry_backoff_s=num("LLM_GATEWAY_RETRY_BACKOFF_S", 0.0),
+            max_prompt_chars=_env_int(env, "LLM_GATEWAY_MAX_PROMPT_CHARS", 8000),
+            max_output_chars=_env_int(env, "LLM_GATEWAY_MAX_OUTPUT_CHARS", 4000),
+            max_output_tokens=_env_int(env, "LLM_GATEWAY_MAX_OUTPUT_TOKENS", 512),
+            provider_timeout_s=_env_float(env, "LLM_GATEWAY_PROVIDER_TIMEOUT_S", 10.0),
+            breaker_threshold=_env_int(env, "LLM_GATEWAY_BREAKER_THRESHOLD", 3),
+            breaker_cooldown_s=_env_float(env, "LLM_GATEWAY_BREAKER_COOLDOWN_S", 30.0),
+            retry_attempts=_env_int(env, "LLM_GATEWAY_RETRY_ATTEMPTS", 1),
+            retry_backoff_s=_env_float(env, "LLM_GATEWAY_RETRY_BACKOFF_S", 0.0),
             retry_deadline_s=(
-                float(env["LLM_GATEWAY_RETRY_DEADLINE_S"])
-                if env.get("LLM_GATEWAY_RETRY_DEADLINE_S")
-                else None
+                _env_float(env, "LLM_GATEWAY_RETRY_DEADLINE_S", 0.0) if deadline_raw else None
             ),
             upstream_base_url=env.get("LLM_GATEWAY_UPSTREAM_BASE_URL", ""),
             upstream_model=env.get("LLM_GATEWAY_UPSTREAM_MODEL", ""),

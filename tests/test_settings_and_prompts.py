@@ -97,3 +97,60 @@ def test_settings_reject_non_finite_timeouts(field: str, bad: float) -> None:
 def test_settings_accept_finite_boundary_timeouts() -> None:
     settings = Settings(provider_timeout_s=0.001, breaker_cooldown_s=0)
     assert settings.breaker_cooldown_s == 0
+
+
+_ENV_NUMBERS = [
+    "LLM_GATEWAY_MAX_PROMPT_CHARS",
+    "LLM_GATEWAY_MAX_OUTPUT_CHARS",
+    "LLM_GATEWAY_MAX_OUTPUT_TOKENS",
+    "LLM_GATEWAY_PROVIDER_TIMEOUT_S",
+    "LLM_GATEWAY_BREAKER_THRESHOLD",
+    "LLM_GATEWAY_BREAKER_COOLDOWN_S",
+    "LLM_GATEWAY_RETRY_ATTEMPTS",
+    "LLM_GATEWAY_RETRY_BACKOFF_S",
+    "LLM_GATEWAY_RETRY_DEADLINE_S",
+]
+
+
+@pytest.mark.parametrize("key", _ENV_NUMBERS)
+@pytest.mark.parametrize("raw", ["inf", "-inf", "nan", "abc"])
+def test_env_numbers_reject_non_finite_and_garbage_naming_the_key(key: str, raw: str) -> None:
+    with pytest.raises(ValueError, match=key):
+        Settings.from_env({key: raw})
+
+
+@pytest.mark.parametrize(
+    "key",
+    [
+        "LLM_GATEWAY_MAX_PROMPT_CHARS",
+        "LLM_GATEWAY_MAX_OUTPUT_CHARS",
+        "LLM_GATEWAY_MAX_OUTPUT_TOKENS",
+        "LLM_GATEWAY_BREAKER_THRESHOLD",
+    ],
+)
+def test_env_integer_limits_reject_fractions(key: str) -> None:
+    with pytest.raises(ValueError, match=key):
+        Settings.from_env({key: "2.5"})
+
+
+def test_env_valid_numbers_unchanged() -> None:
+    cfg = Settings.from_env(
+        {
+            "LLM_GATEWAY_MAX_PROMPT_CHARS": "100",
+            "LLM_GATEWAY_MAX_OUTPUT_TOKENS": "64.0",
+            "LLM_GATEWAY_PROVIDER_TIMEOUT_S": "2.5",
+            "LLM_GATEWAY_RETRY_DEADLINE_S": "1.5",
+        }
+    )
+    assert cfg.max_prompt_chars == 100 and cfg.max_output_tokens == 64
+    assert cfg.provider_timeout_s == 2.5 and cfg.retry_deadline_s == 1.5
+
+
+@pytest.mark.parametrize(
+    "field",
+    ["max_prompt_chars", "max_output_chars", "max_output_tokens", "breaker_threshold"],
+)
+@pytest.mark.parametrize("bad", [True, False, 1.5, 2.0])
+def test_integer_settings_require_real_ints(field: str, bad: object) -> None:
+    with pytest.raises(ValueError, match=field):
+        Settings(**{field: bad})  # type: ignore[arg-type]
