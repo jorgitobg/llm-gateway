@@ -24,6 +24,12 @@ def _env_float(env: Mapping[str, str], key: str, default: float) -> float:
 
 
 def _env_int(env: Mapping[str, str], key: str, default: int) -> int:
+    raw = env.get(key)
+    if raw is not None:
+        try:
+            return int(raw)  # exact for large whole numbers; no float rounding
+        except ValueError:
+            pass
     value = _env_float(env, key, float(default))
     if not value.is_integer():
         raise ValueError(f"{key} must be a whole number")

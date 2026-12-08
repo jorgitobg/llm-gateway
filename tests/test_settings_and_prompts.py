@@ -154,3 +154,8 @@ def test_env_valid_numbers_unchanged() -> None:
 def test_integer_settings_require_real_ints(field: str, bad: object) -> None:
     with pytest.raises(ValueError, match=field):
         Settings(**{field: bad})  # type: ignore[arg-type]
+
+
+def test_env_large_whole_numbers_are_exact() -> None:
+    cfg = Settings.from_env({"LLM_GATEWAY_RETRY_ATTEMPTS": "9007199254740993"})
+    assert cfg.retry_attempts == 9007199254740993
