@@ -11,7 +11,7 @@
 ### US2: Provider chain
 - Given providers A then B and A times out or is unavailable, when a request arrives, then B answers and `attempts` shows `[timeout|unavailable, ok]`.
 - Given a provider rejects the request (`400`, `413`, `422`, other `4xx`), then the chain stops with `502 upstream_rejected`.
-- Given a provider answers `401`, `403` or `404`, then the next provider is tried, `attempts` shows `provider_fault`, the breaker counts it and it is not retried.
+- Given a provider answers `401`, `403` or `404` (or its URL cannot be used), then the next provider is tried, `attempts` shows `provider_fault`, the breaker counts it and it is not retried.
 - Given named upstreams in the environment, then each uses only its own URL, model and key; bad or missing configuration stops startup.
 - Given every provider fails, then the response is `503 providers_unavailable`.
 

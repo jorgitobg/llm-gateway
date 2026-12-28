@@ -76,3 +76,20 @@ def test_request_fault_stops_the_chain(status: int) -> None:
         asyncio.run(chain.run(CompletionRequest("hi")))
     assert getattr(info.value, "code", None) == "upstream_rejected"
     assert backup.calls == 0
+
+
+@pytest.mark.parametrize(
+    "url",
+    ["http://10.0.0.300/v1", "http://xn--a/v1", "http://xn--zz--/v1", "http://[v1.a]/v1"],
+)
+def test_unusable_url_at_request_time_fails_over_and_counts(url: str) -> None:
+    primary = OpenAICompatProvider(base_url=url, model="m", name="primary")
+    chain = ProviderChain([primary, FakeProvider("backup")], timeout_s=1, breaker_threshold=1)
+
+    async def twice() -> list[str]:
+        first = await chain.run(CompletionRequest("hi"))
+        second = await chain.run(CompletionRequest("hi"))
+        await chain.aclose()
+        return [first.attempts[0].outcome, second.attempts[0].outcome]
+
+    assert asyncio.run(twice()) == ["provider_fault", "circuit_open"]

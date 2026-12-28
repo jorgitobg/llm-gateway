@@ -186,8 +186,6 @@ def test_bad_provider_names_fail_closed(providers: str) -> None:
 @pytest.mark.parametrize(
     ("suffix", "value"),
     [
-        ("BASE_URL", None),
-        ("BASE_URL", ""),
         ("BASE_URL", "localhost:11434/v1"),
         ("BASE_URL", "ftp://host/v1"),
         ("BASE_URL", "http://"),
@@ -216,6 +214,38 @@ def test_bad_upstream_config_fails_closed_naming_the_variable(
         Settings.from_env(env)
     assert "SECRET" not in str(info.value)
     assert info.value.__context__ is None or info.value.__suppress_context__
+
+
+UNUSABLE_URLS = [
+    "http://10.0.0.300/v1",
+    "http://999.999.999.999/v1",
+    "http://xn--a/v1",
+    "http://xn--zz--/v1",
+    "http://[v1.a]/v1",
+]
+
+
+@pytest.mark.parametrize("url", UNUSABLE_URLS)
+def test_url_the_client_cannot_use_fails_at_startup(url: str) -> None:
+    with pytest.raises(ValueError, match="LLM_GATEWAY_UPSTREAM_PRIMARY_BASE_URL"):
+        Settings.from_env(env_for(url, "http://b/v1"))
+    legacy = {
+        "LLM_GATEWAY_PROVIDERS": "openai-compatible",
+        "LLM_GATEWAY_UPSTREAM_BASE_URL": url,
+        "LLM_GATEWAY_UPSTREAM_MODEL": "m",
+    }
+    with pytest.raises(ValueError, match="LLM_GATEWAY_UPSTREAM_BASE_URL"):
+        Settings.from_env(legacy)
+
+
+@pytest.mark.parametrize("value", [None, ""])
+def test_name_without_base_url_is_reported_by_position_only(value: str | None) -> None:
+    env = {"LLM_GATEWAY_PROVIDERS": "fake,sk_secret_pasted_here"}
+    if value is not None:
+        env["LLM_GATEWAY_UPSTREAM_SK_SECRET_PASTED_HERE_BASE_URL"] = value
+    with pytest.raises(ValueError, match="position 2") as info:
+        Settings.from_env(env)
+    assert "secret" not in str(info.value).lower()
 
 
 def test_malformed_legacy_key_fails_at_startup_without_echo() -> None:

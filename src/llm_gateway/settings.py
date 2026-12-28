@@ -6,6 +6,8 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from urllib.parse import urlsplit
 
+import httpx
+
 BUILTIN_PROVIDERS = ("fake", "openai-compatible")
 # Lowercase only, so that each name maps to exactly one LLM_GATEWAY_UPSTREAM_<NAME>_* prefix.
 _UPSTREAM_NAME = re.compile(r"[a-z][a-z0-9_]{0,31}")
@@ -47,8 +49,17 @@ def _check_api_key(key: str | None, variable: str) -> None:
         raise ValueError(f"{variable} must be printable ASCII without spaces")
 
 
+def _client_can_parse(url: str) -> bool:
+    """Whether httpx accepts the URL, including decoding its host (IPv4, IPv6, IDNA)."""
+    try:
+        _ = httpx.URL(url).host
+    except (httpx.InvalidURL, UnicodeError):
+        return False
+    return True
+
+
 def _valid_base_url(url: str) -> bool:
-    if not _VISIBLE_ASCII.fullmatch(url):
+    if not _VISIBLE_ASCII.fullmatch(url) or not _client_can_parse(url):
         return False
     try:
         parts = urlsplit(url)
@@ -116,6 +127,8 @@ class Settings:
             if self.providers.count(name) > 1 or named.count(name) > 1:
                 raise ValueError(f"duplicate provider at position {position}")
         _check_api_key(self.upstream_api_key, "LLM_GATEWAY_UPSTREAM_API_KEY")
+        if "openai-compatible" in self.providers and not _client_can_parse(self.upstream_base_url):
+            raise ValueError("LLM_GATEWAY_UPSTREAM_BASE_URL is not a usable URL")
         for name in _INT_FIELDS:
             value = getattr(self, name)
             if isinstance(value, bool) or not isinstance(value, int):
@@ -154,9 +167,16 @@ class Settings:
                     "(use fake, openai-compatible or [a-z][a-z0-9_]{0,31})"
                 )
             prefix = f"LLM_GATEWAY_UPSTREAM_{name.upper()}"
+            base_url = env.get(f"{prefix}_BASE_URL", "")
+            if not base_url:
+                # Do not echo the name: it may be a secret pasted into the provider list.
+                raise ValueError(
+                    f"LLM_GATEWAY_PROVIDERS: the name at position {position} has no "
+                    "LLM_GATEWAY_UPSTREAM_<NAME>_BASE_URL"
+                )
             upstreams[name] = Upstream(
                 name,
-                env.get(f"{prefix}_BASE_URL", ""),
+                base_url,
                 env.get(f"{prefix}_MODEL", ""),
                 env.get(f"{prefix}_API_KEY") or None,
             )

@@ -51,6 +51,9 @@ class OpenAICompatProvider:
             raise ProviderTimeout("upstream timed out") from error
         except httpx.HTTPError as error:
             raise ProviderUnavailable("upstream transport error") from error
+        except (httpx.InvalidURL, UnicodeError) as error:
+            # Not HTTPError subclasses: the configured URL cannot be used at all.
+            raise ProviderFault("upstream URL is not usable") from error
         status = response.status_code
         if status == 429 or status >= 500:
             raise ProviderUnavailable(f"upstream status {status}")
