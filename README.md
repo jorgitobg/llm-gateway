@@ -164,6 +164,10 @@ Every response carries an `x-request-id`. A caller-supplied id is kept only if i
 
 Decisions: [ADR 0001](docs/adr/0001-provider-port-and-fallback.md), [ADR 0002](docs/adr/0002-content-free-logging.md), [ADR 0003](docs/adr/0003-openai-compatible-chat-endpoint.md), [ADR 0004](docs/adr/0004-opt-in-same-provider-retry.md), [ADR 0005](docs/adr/0005-named-upstreams-and-provider-faults.md). Specification: [docs/spec/0001-llm-gateway.md](docs/spec/0001-llm-gateway.md).
 
+## Upstream timeout
+
+`LLM_GATEWAY_PROVIDER_TIMEOUT_S` (default 10) bounds each upstream call: the chain cuts a try after that many seconds in total, and the HTTP client is configured with the same value, so slow or local models can be given more time. `LLM_GATEWAY_RETRY_DEADLINE_S` can only shorten it. A provider class used on its own, outside the chain, has a 60 s limit per network operation (`timeout_s`).
+
 ## Optional same-provider retry
 
 Off by default (`LLM_GATEWAY_RETRY_ATTEMPTS=1`: the first failure moves on, as before). With more attempts, a transient failure (timeout or retryable error) is retried on the same provider before failing over; rejections and `401`/`403`/`404` faults are never retried.

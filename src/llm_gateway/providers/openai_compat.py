@@ -27,12 +27,15 @@ class OpenAICompatProvider:
         api_key: str | None = None,
         name: str = "openai-compatible",
         client: httpx.AsyncClient | None = None,
+        timeout_s: float = 60.0,
     ) -> None:
         self.name = name
         self._url = base_url.rstrip("/") + "/chat/completions"
         self._model = model
         self._headers = {"authorization": f"Bearer {api_key}"} if api_key else {}
-        self._client = client or httpx.AsyncClient()
+        # httpx would otherwise cut every call at its own 5 s default, below the chain's
+        # deadline. ``timeout_s`` is ignored when a client is injected.
+        self._client = client or httpx.AsyncClient(timeout=timeout_s)
 
     async def complete(self, request: CompletionRequest) -> str:
         messages: list[dict[str, str]] = []
