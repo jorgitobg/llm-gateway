@@ -38,6 +38,7 @@ def build_chain(settings: Settings) -> ProviderChain:
                     base_url=settings.upstream_base_url,
                     model=settings.upstream_model,
                     api_key=settings.upstream_api_key,
+                    timeout_s=settings.provider_timeout_s,
                 )
             )
         else:
@@ -48,6 +49,7 @@ def build_chain(settings: Settings) -> ProviderChain:
                     model=upstream.model,
                     api_key=upstream.api_key,
                     name=name,
+                    timeout_s=settings.provider_timeout_s,
                 )
             )
     return ProviderChain(
