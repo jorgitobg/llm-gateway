@@ -166,7 +166,7 @@ Decisions: [ADR 0001](docs/adr/0001-provider-port-and-fallback.md), [ADR 0002](d
 
 ## Upstream timeout
 
-`LLM_GATEWAY_PROVIDER_TIMEOUT_S` (default 10) bounds each upstream call: the chain cuts a try after that many seconds in total, and the HTTP client is configured with the same value, so slow or local models can be given more time. `LLM_GATEWAY_RETRY_DEADLINE_S` can only shorten it. A provider class used on its own, outside the chain, has a 60 s limit per network operation (`timeout_s`).
+`LLM_GATEWAY_PROVIDER_TIMEOUT_S` (default 10) bounds each upstream call: the chain cuts a try after that many seconds in total, and the HTTP client is configured with the same value, so slow or local models can be given more time. Opening the connection is still capped at 5 s, so an unreachable upstream fails over quickly. `LLM_GATEWAY_RETRY_DEADLINE_S` can only shorten it. A provider class used on its own, outside the chain, has a 60 s limit per network operation (`timeout_s`, connect 5 s); an injected `client` keeps its own timeouts.
 
 ## Optional same-provider retry
 

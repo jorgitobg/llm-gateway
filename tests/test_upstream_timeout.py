@@ -5,6 +5,8 @@ from __future__ import annotations
 import asyncio
 import json
 
+import pytest
+
 from llm_gateway.providers import (
     AllProvidersFailed,
     CompletionRequest,
@@ -68,5 +70,29 @@ def test_configured_timeout_below_the_upstream_delay_still_cuts_the_call() -> No
 def test_direct_use_keeps_a_finite_client_timeout() -> None:
     provider = OpenAICompatProvider(base_url="http://upstream/v1", model="m")
     timeout = provider._client.timeout  # pyright: ignore[reportPrivateUsage]
-    assert timeout.read == timeout.connect == 60.0
+    assert timeout.read == 60.0 and timeout.connect == 5.0
     asyncio.run(provider.aclose())
+
+
+@pytest.mark.parametrize(
+    "env",
+    [
+        {
+            "LLM_GATEWAY_PROVIDERS": "openai-compatible",
+            "LLM_GATEWAY_UPSTREAM_BASE_URL": "http://upstream/v1",
+            "LLM_GATEWAY_UPSTREAM_MODEL": "m",
+        },
+        {
+            "LLM_GATEWAY_PROVIDERS": "local",
+            "LLM_GATEWAY_UPSTREAM_LOCAL_BASE_URL": "http://upstream/v1",
+            "LLM_GATEWAY_UPSTREAM_LOCAL_MODEL": "m",
+        },
+    ],
+)
+def test_build_chain_passes_the_configured_timeout_to_the_client(env: dict[str, str]) -> None:
+    chain = build_chain(Settings.from_env({**env, "LLM_GATEWAY_PROVIDER_TIMEOUT_S": "600"}))
+    provider = chain._providers[0]  # pyright: ignore[reportPrivateUsage]
+    assert isinstance(provider, OpenAICompatProvider)
+    timeout = provider._client.timeout  # pyright: ignore[reportPrivateUsage]
+    assert timeout.read == 600.0 and timeout.connect == 5.0
+    asyncio.run(chain.aclose())

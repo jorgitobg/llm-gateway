@@ -35,7 +35,10 @@ class OpenAICompatProvider:
         self._headers = {"authorization": f"Bearer {api_key}"} if api_key else {}
         # httpx would otherwise cut every call at its own 5 s default, below the chain's
         # deadline. ``timeout_s`` is ignored when a client is injected.
-        self._client = client or httpx.AsyncClient(timeout=timeout_s)
+        # Connecting stays capped at 5 s so an unreachable upstream still fails over quickly.
+        self._client = client or httpx.AsyncClient(
+            timeout=httpx.Timeout(timeout_s, connect=min(5.0, timeout_s))
+        )
 
     async def complete(self, request: CompletionRequest) -> str:
         messages: list[dict[str, str]] = []
