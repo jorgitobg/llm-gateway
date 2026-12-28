@@ -1,6 +1,6 @@
 # ADR 0001: Provider port, ordered fallback, per-provider breaker
 
-Status: accepted (2026-11-05)
+Status: accepted (2026-11-05); failure classification amended by [ADR 0005](0005-named-upstreams-and-provider-faults.md)
 
 Handlers depend on a `Provider` protocol (`complete(request) -> str`) and on `ProviderChain`, never on a vendor SDK. Failures are typed (`ProviderTimeout`, `ProviderUnavailable`, `ProviderRejected`) so the chain can decide: retryable failures try the next provider, a rejection stops the chain. A breaker per provider skips a failing upstream for a cooldown. The clock is injected so breaker behaviour is tested without sleeping.
 

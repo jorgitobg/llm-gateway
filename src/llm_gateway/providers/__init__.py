@@ -28,15 +28,26 @@ __all__ = [
 
 def build_chain(settings: Settings) -> ProviderChain:
     providers: list[Provider] = []
+    upstreams = {u.name: u for u in settings.upstreams}
     for name in settings.providers:
         if name == "fake":
             providers.append(FakeProvider())
-        else:
+        elif name == "openai-compatible":
             providers.append(
                 OpenAICompatProvider(
                     base_url=settings.upstream_base_url,
                     model=settings.upstream_model,
                     api_key=settings.upstream_api_key,
+                )
+            )
+        else:
+            upstream = upstreams[name]
+            providers.append(
+                OpenAICompatProvider(
+                    base_url=upstream.base_url,
+                    model=upstream.model,
+                    api_key=upstream.api_key,
+                    name=name,
                 )
             )
     return ProviderChain(

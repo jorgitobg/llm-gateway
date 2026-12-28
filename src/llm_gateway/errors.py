@@ -26,6 +26,12 @@ class ProviderUnavailable(ProviderError):
 
 
 class ProviderRejected(ProviderError):
-    """The provider refused the request itself (4xx). Falling back would not help."""
+    """The provider refused the request itself (400, 413, 422...). Falling back would not help."""
+
+    retryable = False
+
+
+class ProviderFault(ProviderError):
+    """This provider cannot serve us (401, 403, 404). Another one may; retrying this one won't."""
 
     retryable = False

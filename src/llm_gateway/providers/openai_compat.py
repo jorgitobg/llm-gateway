@@ -4,7 +4,12 @@ from typing import Any
 
 import httpx
 
-from llm_gateway.errors import ProviderRejected, ProviderTimeout, ProviderUnavailable
+from llm_gateway.errors import (
+    ProviderFault,
+    ProviderRejected,
+    ProviderTimeout,
+    ProviderUnavailable,
+)
 from llm_gateway.providers.base import CompletionRequest
 
 
@@ -46,9 +51,14 @@ class OpenAICompatProvider:
             raise ProviderTimeout("upstream timed out") from error
         except httpx.HTTPError as error:
             raise ProviderUnavailable("upstream transport error") from error
+        except (httpx.InvalidURL, UnicodeError) as error:
+            # Not HTTPError subclasses: the configured URL cannot be used at all.
+            raise ProviderFault("upstream URL is not usable") from error
         status = response.status_code
         if status == 429 or status >= 500:
             raise ProviderUnavailable(f"upstream status {status}")
+        if status in (401, 403, 404):  # bad key, no access, wrong URL or model
+            raise ProviderFault(f"upstream status {status}")
         if status >= 400:
             raise ProviderRejected(f"upstream status {status}")
         try:
