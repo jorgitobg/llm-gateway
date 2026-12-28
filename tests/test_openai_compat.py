@@ -61,7 +61,7 @@ def test_retryable_statuses(status: int) -> None:
     assert "SECRET-BODY" not in str(info.value) and str(status) in str(info.value)
 
 
-@pytest.mark.parametrize("status", [400, 401, 404])
+@pytest.mark.parametrize("status", [400, 413, 422])
 def test_client_errors_are_rejections(status: int) -> None:
     with pytest.raises(ProviderRejected):
         run(make(httpx.MockTransport(lambda r: httpx.Response(status))))

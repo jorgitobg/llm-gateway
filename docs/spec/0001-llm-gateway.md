@@ -10,14 +10,16 @@
 
 ### US2: Provider chain
 - Given providers A then B and A times out or is unavailable, when a request arrives, then B answers and `attempts` shows `[timeout|unavailable, ok]`.
-- Given a provider rejects the request (`4xx`), then the chain stops with `502 upstream_rejected`.
+- Given a provider rejects the request (`400`, `413`, `422`, other `4xx`), then the chain stops with `502 upstream_rejected`.
+- Given a provider answers `401`, `403` or `404`, then the next provider is tried, `attempts` shows `provider_fault`, the breaker counts it and it is not retried.
+- Given named upstreams in the environment, then each uses only its own URL, model and key; bad or missing configuration stops startup.
 - Given every provider fails, then the response is `503 providers_unavailable`.
 
 ### US3: Circuit breaker
 - Given N consecutive failures of a provider, then it is skipped (`circuit_open`) without being called until the cooldown elapses; after the cooldown it is tried again and a success resets its failure count.
 
 ### US4: OpenAI-compatible adapter
-- Given an endpoint that returns a chat completion, then the text is returned; `429` and `5xx` are retryable, other `4xx` are rejections, timeouts and malformed bodies are retryable.
+- Given an endpoint that returns a chat completion, then the text is returned; `429` and `5xx` are retryable, `401`/`403`/`404` are provider faults, other `4xx` are rejections, timeouts and malformed bodies are retryable.
 - Error messages carry the status code only, never a request or response body.
 
 ### US5: Content-free observability

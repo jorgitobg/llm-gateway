@@ -4,7 +4,12 @@ from typing import Any
 
 import httpx
 
-from llm_gateway.errors import ProviderRejected, ProviderTimeout, ProviderUnavailable
+from llm_gateway.errors import (
+    ProviderFault,
+    ProviderRejected,
+    ProviderTimeout,
+    ProviderUnavailable,
+)
 from llm_gateway.providers.base import CompletionRequest
 
 
@@ -49,6 +54,8 @@ class OpenAICompatProvider:
         status = response.status_code
         if status == 429 or status >= 500:
             raise ProviderUnavailable(f"upstream status {status}")
+        if status in (401, 403, 404):  # bad key, no access, wrong URL or model
+            raise ProviderFault(f"upstream status {status}")
         if status >= 400:
             raise ProviderRejected(f"upstream status {status}")
         try:

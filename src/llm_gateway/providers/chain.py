@@ -6,14 +6,20 @@ import time
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
 
-from llm_gateway.errors import GatewayError, ProviderError, ProviderTimeout
+from llm_gateway.errors import (
+    GatewayError,
+    ProviderError,
+    ProviderFault,
+    ProviderRejected,
+    ProviderTimeout,
+)
 from llm_gateway.providers.base import CompletionRequest, Provider
 
 
 @dataclass(frozen=True, slots=True)
 class Attempt:
     provider: str
-    outcome: str  # ok | timeout | unavailable | rejected | circuit_open
+    outcome: str  # ok | timeout | unavailable | provider_fault | rejected | circuit_open
 
 
 @dataclass(frozen=True, slots=True)
@@ -60,13 +66,14 @@ class ProviderChain:
     """Try providers in order with a per-call timeout and a per-provider circuit breaker.
 
     Retryable failures (timeout, 5xx, 429, bad response) move on to the next provider.
-    A rejection (4xx) stops the chain: another provider would get the same bad request.
+    So does a provider fault (401, 403, 404), which is never retried on the same provider.
+    A rejection (400, 413, 422 and other 4xx) stops the chain: it is about the request itself.
 
     With a ``RetryPolicy`` of more than one attempt, a transient failure (timeout or retryable
     error) is first retried on the same provider, within the policy's attempt and deadline
     bounds; every try is recorded as its own ``Attempt``. The breaker counts the final outcome
     of a provider for a request (one failure after retries are exhausted, one success reset),
-    not each individual try. Rejections are never retried.
+    not each individual try. Rejections and provider faults are never retried.
     """
 
     def __init__(
@@ -129,8 +136,11 @@ class ProviderChain:
                         text = await provider.complete(request)
                 except (TimeoutError, ProviderTimeout):
                     outcome = "timeout"
+                except ProviderFault:
+                    attempts.append(Attempt(name, "provider_fault"))
+                    break
                 except ProviderError as error:
-                    if not error.retryable:
+                    if isinstance(error, ProviderRejected) or not error.retryable:
                         attempts.append(Attempt(name, "rejected"))
                         raise _RejectedError(tuple(attempts)) from error
                     outcome = "unavailable"
