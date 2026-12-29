@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import logging
 import os
 import re
@@ -7,6 +8,7 @@ import time
 import uuid
 from collections.abc import AsyncGenerator, Awaitable, Callable, Sequence
 from contextlib import asynccontextmanager
+from typing import Any
 
 from fastapi import FastAPI, Request, Response
 from fastapi.exceptions import RequestValidationError
@@ -16,8 +18,14 @@ from llm_gateway import __version__
 from llm_gateway.errors import GatewayError
 from llm_gateway.logging_setup import ACCESS_LOGGER, configure_logging
 from llm_gateway.prompts import SUMMARIZE_VERSION, render_summarize
-from llm_gateway.providers import AllProvidersFailed, CompletionRequest, ProviderChain, build_chain
-from llm_gateway.providers.chain import Attempt
+from llm_gateway.providers import (
+    AllProvidersFailed,
+    CompletionRequest,
+    ProviderChain,
+    ToolCalls,
+    build_chain,
+)
+from llm_gateway.providers.chain import Attempt, ChainResult
 from llm_gateway.schemas import (
     AttemptOut,
     ChatChoice,
@@ -26,8 +34,10 @@ from llm_gateway.schemas import (
     ChatCompletionResponse,
     ChatMessage,
     CompletionResponse,
+    FunctionCall,
     GenerateRequest,
     SummarizeRequest,
+    ToolCallMessage,
 )
 from llm_gateway.settings import Settings
 
@@ -52,13 +62,27 @@ def flatten_messages(messages: Sequence[ChatMessage]) -> tuple[str | None, str]:
     """Map a chat transcript onto the gateway's (system, prompt) pair.
 
     System messages are joined into ``system``. A lone user turn is passed through verbatim;
-    longer transcripts become ``role: text`` lines, which loses provider-native roles.
+    longer transcripts become ``role: text`` lines. This flat rendering is only for providers
+    that cannot use the native messages, which are passed alongside it.
     """
-    system = "\n".join(m.content for m in messages if m.role == "system") or None
+    system = "\n".join(m.content or "" for m in messages if m.role == "system") or None
     turns = [m for m in messages if m.role != "system"]
     if len(turns) == 1 and turns[0].role == "user":
-        return system, turns[0].content
-    return system, "\n".join(f"{m.role}: {m.content}" for m in turns)
+        return system, turns[0].content or ""
+    return system, "\n".join(f"{m.role}: {m.content or ''}" for m in turns)
+
+
+def _transcript_chars(messages: Sequence[dict[str, Any]], tools: Sequence[dict[str, Any]]) -> int:
+    """Characters a chat request would send upstream: text, call ids and arguments, schemas."""
+    total = 0
+    for message in messages:
+        total += len(message.get("content") or "") + len(message.get("tool_call_id") or "")
+        for call in message.get("tool_calls") or ():
+            function = call["function"]
+            total += len(call["id"]) + len(function["name"]) + len(function["arguments"])
+    return total + sum(
+        len(json.dumps(tool, ensure_ascii=False, separators=(",", ":"))) for tool in tools
+    )
 
 
 def create_app(*, chain: ProviderChain | None = None, settings: Settings | None = None) -> FastAPI:
@@ -120,26 +144,29 @@ def create_app(*, chain: ProviderChain | None = None, settings: Settings | None 
 
     @app.exception_handler(GatewayError)
     async def _gateway(request: Request, exc: GatewayError) -> JSONResponse:
-        attempts: tuple[Attempt, ...] = getattr(exc, "attempts", ())
-        request.state.attempts = [a.outcome for a in attempts]
+        # Errors raised after a provider answered carry none: keep what _run recorded.
+        attempts: tuple[Attempt, ...] | None = getattr(exc, "attempts", None)
+        if attempts is not None:
+            request.state.attempts = [a.outcome for a in attempts]
         return _error(exc.status, exc.code, exc.message, request.state.request_id)
 
+    async def _run(request: Request, completion: CompletionRequest) -> ChainResult:
+        result = await active.run(completion)
+        request.state.provider = result.provider
+        request.state.attempts = [a.outcome for a in result.attempts]
+        return result
+
+    def _cap(max_tokens: int | None) -> int:
+        return min(max_tokens or cfg.max_output_tokens, cfg.max_output_tokens)
+
     async def _complete(
-        request: Request,
-        prompt: str,
-        system: str | None,
-        version: str | None,
-        max_tokens: int | None = None,
+        request: Request, prompt: str, system: str | None, version: str | None
     ) -> CompletionResponse:
         if len(prompt) > cfg.max_prompt_chars or (system and len(system) > cfg.max_prompt_chars):
             raise GatewayError(413, "payload_too_large", "Prompt exceeds the configured limit")
-        result = await active.run(
-            CompletionRequest(
-                prompt, system, min(max_tokens or cfg.max_output_tokens, cfg.max_output_tokens)
-            )
-        )
-        request.state.provider = result.provider
-        request.state.attempts = [a.outcome for a in result.attempts]
+        result = await _run(request, CompletionRequest(prompt, system, _cap(None)))
+        if isinstance(result.text, ToolCalls):  # no tools were offered: a provider bug
+            raise GatewayError(502, "upstream_invalid_response", "Unexpected upstream response")
         text = result.text[: cfg.max_output_chars]
         return CompletionResponse(
             text=text,
@@ -147,6 +174,31 @@ def create_app(*, chain: ProviderChain | None = None, settings: Settings | None 
             truncated=len(result.text) > len(text),
             prompt_version=version,
             attempts=[AttemptOut(provider=a.provider, outcome=a.outcome) for a in result.attempts],
+        )
+
+    def _choice(reply: str | ToolCalls) -> ChatChoice:
+        if isinstance(reply, str):
+            text = reply[: cfg.max_output_chars]
+            return ChatChoice(
+                message=ChatChoiceMessage(content=text),
+                finish_reason="length" if len(reply) > len(text) else "stop",
+            )
+        size = len(reply.content or "") + sum(
+            len(c.id) + len(c.name) + len(c.arguments) for c in reply.calls
+        )
+        if size > cfg.max_output_chars:  # truncated arguments would be worse than an error
+            raise GatewayError(
+                502, "upstream_response_too_large", "Tool calls exceed the configured limit"
+            )
+        calls = [
+            ToolCallMessage(
+                id=c.id, type="function", function=FunctionCall(name=c.name, arguments=c.arguments)
+            )
+            for c in reply.calls
+        ]
+        return ChatChoice(
+            message=ChatChoiceMessage(content=reply.content, tool_calls=calls),
+            finish_reason="tool_calls",
         )
 
     @app.get("/health")
@@ -173,19 +225,23 @@ def create_app(*, chain: ProviderChain | None = None, settings: Settings | None 
     ) -> ChatCompletionResponse:
         if body.stream:
             raise GatewayError(422, "streaming_not_supported", "Streaming is not supported")
-        if body.tools:
-            raise GatewayError(422, "tools_not_supported", "Tool calling is not supported")
+        if len(body.messages) > cfg.max_messages or len(body.tools or ()) > cfg.max_tools:
+            raise GatewayError(413, "payload_too_large", "Too many messages or tools")
+        messages = tuple(m.forwardable() for m in body.messages)
+        tools = tuple(t.model_dump(exclude_unset=True) for t in body.tools or ())
+        if _transcript_chars(messages, tools) > cfg.max_prompt_chars:
+            raise GatewayError(413, "payload_too_large", "Request exceeds the configured limit")
         system, prompt = flatten_messages(body.messages)
-        result = await _complete(request, prompt, system, None, body.max_tokens)
+        result = await _run(
+            request,
+            CompletionRequest(
+                prompt, system, _cap(body.max_tokens), messages=messages, tools=tools or None
+            ),
+        )
         return ChatCompletionResponse(
             id=f"chatcmpl-{request.state.request_id}",
             model=result.provider,
-            choices=[
-                ChatChoice(
-                    message=ChatChoiceMessage(content=result.text),
-                    finish_reason="length" if result.truncated else "stop",
-                )
-            ],
+            choices=[_choice(result.text)],
         )
 
     return app

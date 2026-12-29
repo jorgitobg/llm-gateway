@@ -149,14 +149,14 @@ Reasoning models need a larger output budget than plain chat models. One free mo
 
 - `POST /v1/generate` with `{"prompt", "system"?}`
 - `POST /v1/summarize` with `{"text"}`: renders the versioned prompt `summarize/v1`
-- `POST /v1/chat/completions`: text-only OpenAI-style subset (no tools, no streaming, no usage); see [ADR 0003](docs/adr/0003-openai-compatible-chat-endpoint.md) and [running agent-harness through the gateway](docs/integration/agent-harness.md)
+- `POST /v1/chat/completions`: OpenAI-style subset with native messages and function tool calls (no streaming, no usage; the gateway never runs tools); see [ADR 0003](docs/adr/0003-openai-compatible-chat-endpoint.md) and [running agent-harness through the gateway](docs/integration/agent-harness.md)
 - `GET /health` (process is up) and `GET /ready` (configured providers)
 
 Every response carries an `x-request-id`. A caller-supplied id is kept only if it is short and log-safe; otherwise a new one is minted.
 
 ## Design
 
-- **Bounded by default.** Prompt length, body size (checked from `Content-Length` before parsing), output tokens and output characters are all capped; unknown request fields are rejected.
+- **Bounded by default.** Prompt length (for chat, the whole transcript plus tool definitions), message and tool counts, body size (checked from `Content-Length` before parsing), output tokens and output characters are all capped; unknown request fields are rejected.
 - **Failure is a first-class result.** A timeout, outage, `429` or malformed response moves on to the next provider, and so does a `401`, `403` or `404` (that provider's key, access, URL or model is wrong). By rule, every other `4xx` except `429` also stops the chain. That fits `400`, `413` and `422`, which are about the request, but it includes codes such as `402` and `408` that may not be. A `403` caused by the request (for example provider content moderation) also fails over and counts towards the breaker. When every provider fails the caller gets `503` with a stable error code.
 - **Circuit breaker per provider.** After N consecutive failures a provider is skipped for a cooldown period, so a dead upstream costs nothing instead of a timeout on every request.
 - **Content-free logging.** One JSON line per request: id, method, path, status, duration, provider and attempt outcomes. Prompts, system messages, completions and upstream bodies are never logged. A test asserts this.

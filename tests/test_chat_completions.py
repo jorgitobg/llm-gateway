@@ -71,20 +71,11 @@ def test_max_tokens_is_capped_and_never_raised(make_client: MakeClient) -> None:
     assert client.post("/v1/chat/completions", json=_body(max_tokens=0)).status_code == 422
 
 
-@pytest.mark.parametrize(
-    "extra",
-    [
-        {"stream": True},
-        {"tools": [{"type": "function", "function": {"name": "x"}}]},
-    ],
-)
-def test_streaming_and_tools_are_refused_before_any_provider_call(
-    make_client: MakeClient, extra: dict[str, Any]
-) -> None:
+def test_streaming_is_refused_before_any_provider_call(make_client: MakeClient) -> None:
     client, providers = make_client("ok")
-    response = client.post("/v1/chat/completions", json=_body(**extra))
+    response = client.post("/v1/chat/completions", json=_body(stream=True))
     assert response.status_code == 422
-    assert response.json()["error"]["code"] in {"streaming_not_supported", "tools_not_supported"}
+    assert response.json()["error"]["code"] == "streaming_not_supported"
     assert providers[0].calls == 0
 
 

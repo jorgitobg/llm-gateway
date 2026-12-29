@@ -19,7 +19,9 @@ def make(handler: httpx.MockTransport, key: str | None = "k") -> OpenAICompatPro
 
 
 def run(provider: OpenAICompatProvider, system: str | None = None) -> str:
-    return asyncio.run(provider.complete(CompletionRequest("hi", system, 64)))
+    reply = asyncio.run(provider.complete(CompletionRequest("hi", system, 64)))
+    assert isinstance(reply, str)
+    return reply
 
 
 def ok(content: object = "pong") -> httpx.MockTransport:

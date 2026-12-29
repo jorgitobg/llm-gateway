@@ -35,3 +35,9 @@ class ProviderFault(ProviderError):
     """This provider cannot serve us (401, 403, 404). Another one may; retrying this one won't."""
 
     retryable = False
+
+
+class ProviderTruncated(ProviderError):
+    """The token budget cut the reply's tool calls. The provider is healthy."""
+
+    retryable = False
