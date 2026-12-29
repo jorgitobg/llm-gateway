@@ -1,6 +1,6 @@
 # ADR 0004: opt-in same-provider retry
 
-Status: accepted. [ADR 0005](0005-named-upstreams-and-provider-faults.md) amends the `4xx` rule below: `401`, `403` and `404` now fail over (still without same-provider retry) and count for the breaker.
+Status: accepted. [ADR 0005](0005-named-upstreams-and-provider-faults.md) amends the `4xx` rule below: `401`, `403` and `404` now fail over (still without same-provider retry) and count for the breaker. [ADR 0006](0006-half-open-circuit-breaker.md) adds the half-open state.
 
 ADR 0001 rejected retrying the same provider as the default: it adds latency during an outage and hides it. This ADR keeps that default and adds an opt-in `RetryPolicy` for deployments where short blips are common.
 

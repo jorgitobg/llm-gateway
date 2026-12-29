@@ -16,7 +16,9 @@
 - Given every provider fails, then the response is `503 providers_unavailable`.
 
 ### US3: Circuit breaker
-- Given N consecutive failures of a provider, then it is skipped (`circuit_open`) without being called until the cooldown elapses; after the cooldown it is tried again and a success resets its failure count.
+- Given N consecutive failures of a provider, then it is skipped (`circuit_open`) without being called until the cooldown elapses; after the cooldown the breaker is half-open.
+- Given a half-open breaker and concurrent requests, then exactly one probes the provider, once; the others skip it (`circuit_open`). A successful probe closes the breaker and resets the count, a failed one reopens it at once, and a probe that ends without a verdict (rejection, cancellation, unexpected error) lets the next request probe.
+- Given `GET /ready`, then each provider's breaker state is listed.
 
 ### US4: OpenAI-compatible adapter
 - Given an endpoint that returns a chat completion, then the text is returned; `429` and `5xx` are retryable, `401`/`403`/`404` are provider faults, other `4xx` are rejections, timeouts and malformed bodies are retryable.
