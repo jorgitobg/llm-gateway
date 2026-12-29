@@ -42,8 +42,10 @@ class BodyLimitMiddleware:
                 return
             more_body = message.get("more_body", False)
 
+        payload = bytes(body)
+        body.clear()  # do not keep a second copy while the app runs
         replay: deque[Message] = deque(
-            [{"type": "http.request", "body": bytes(body), "more_body": more_body}]
+            [{"type": "http.request", "body": payload, "more_body": more_body}]
         )
         if disconnect is not None:
             replay.append(disconnect)
