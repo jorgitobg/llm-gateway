@@ -63,7 +63,7 @@ def test_chain_requires_a_provider() -> None:
 def test_fake_provider_keeps_no_request_content() -> None:
     provider = FakeProvider()
     text = asyncio.run(provider.complete(CompletionRequest("sensitive text")))
-    assert "sensitive" not in text and provider.calls == 1
+    assert isinstance(text, str) and "sensitive" not in text and provider.calls == 1
     assert not hasattr(provider, "prompts")
 
 

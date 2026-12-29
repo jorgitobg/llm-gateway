@@ -13,7 +13,7 @@ from llm_gateway.errors import (
     ProviderRejected,
     ProviderTimeout,
 )
-from llm_gateway.providers.base import CompletionRequest, Provider
+from llm_gateway.providers.base import CompletionRequest, Provider, Reply
 
 
 @dataclass(frozen=True, slots=True)
@@ -24,7 +24,7 @@ class Attempt:
 
 @dataclass(frozen=True, slots=True)
 class ChainResult:
-    text: str
+    text: Reply
     provider: str
     attempts: tuple[Attempt, ...]
 

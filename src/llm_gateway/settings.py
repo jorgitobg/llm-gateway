@@ -14,7 +14,14 @@ _UPSTREAM_NAME = re.compile(r"[a-z][a-z0-9_]{0,31}")
 _VISIBLE_ASCII = re.compile(r"[!-~]+")
 
 
-_INT_FIELDS = ("max_prompt_chars", "max_output_chars", "max_output_tokens", "breaker_threshold")
+_INT_FIELDS = (
+    "max_prompt_chars",
+    "max_output_chars",
+    "max_output_tokens",
+    "breaker_threshold",
+    "max_messages",
+    "max_tools",
+)
 
 
 def _env_float(env: Mapping[str, str], key: str, default: float) -> float:
@@ -103,6 +110,8 @@ class Settings:
     max_prompt_chars: int = 8000
     max_output_chars: int = 4000
     max_output_tokens: int = 512
+    max_messages: int = 100
+    max_tools: int = 32
     provider_timeout_s: float = 10.0
     breaker_threshold: int = 3
     breaker_cooldown_s: float = 30.0
@@ -134,6 +143,8 @@ class Settings:
             if isinstance(value, bool) or not isinstance(value, int):
                 raise ValueError(f"{name} must be an integer")
         if self.max_prompt_chars < 1 or self.max_output_chars < 1 or self.max_output_tokens < 1:
+            raise ValueError("limits must be positive")
+        if self.max_messages < 1 or self.max_tools < 1:
             raise ValueError("limits must be positive")
         if not math.isfinite(self.provider_timeout_s) or not math.isfinite(self.breaker_cooldown_s):
             raise ValueError("timeouts must be finite")
@@ -186,6 +197,8 @@ class Settings:
             max_prompt_chars=_env_int(env, "LLM_GATEWAY_MAX_PROMPT_CHARS", 8000),
             max_output_chars=_env_int(env, "LLM_GATEWAY_MAX_OUTPUT_CHARS", 4000),
             max_output_tokens=_env_int(env, "LLM_GATEWAY_MAX_OUTPUT_TOKENS", 512),
+            max_messages=_env_int(env, "LLM_GATEWAY_MAX_MESSAGES", 100),
+            max_tools=_env_int(env, "LLM_GATEWAY_MAX_TOOLS", 32),
             provider_timeout_s=_env_float(env, "LLM_GATEWAY_PROVIDER_TIMEOUT_S", 10.0),
             breaker_threshold=_env_int(env, "LLM_GATEWAY_BREAKER_THRESHOLD", 3),
             breaker_cooldown_s=_env_float(env, "LLM_GATEWAY_BREAKER_COOLDOWN_S", 30.0),

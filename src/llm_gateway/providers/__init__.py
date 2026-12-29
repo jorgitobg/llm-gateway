@@ -1,6 +1,12 @@
 from __future__ import annotations
 
-from llm_gateway.providers.base import CompletionRequest, Provider
+from llm_gateway.providers.base import (
+    CompletionRequest,
+    Provider,
+    Reply,
+    ToolCall,
+    ToolCalls,
+)
 from llm_gateway.providers.chain import (
     AllProvidersFailed,
     Attempt,
@@ -21,7 +27,10 @@ __all__ = [
     "OpenAICompatProvider",
     "Provider",
     "ProviderChain",
+    "Reply",
     "RetryPolicy",
+    "ToolCall",
+    "ToolCalls",
     "build_chain",
 ]
 
