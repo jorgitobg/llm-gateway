@@ -149,7 +149,7 @@ class Settings:
 
     @property
     def max_body_bytes(self) -> int:
-        """Largest accepted Content-Length: 4 UTF-8 bytes per character plus JSON overhead."""
+        """Largest accepted request body: 4 UTF-8 bytes per character plus JSON overhead."""
         return self.max_prompt_chars * 4 + 4096
 
     @classmethod

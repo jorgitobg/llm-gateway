@@ -5,6 +5,7 @@
 ### US1: Bounded requests
 - Given a prompt longer than the configured limit, when posted, then the response is `413 payload_too_large` and no provider is called.
 - Given a body whose `Content-Length` exceeds the limit, when posted, then it is rejected with `413` before it is parsed.
+- Given a body without `Content-Length`, when the bytes received pass the limit, then it is rejected with `413` and no more of it is read.
 - Given an unknown field, a blank prompt or a missing field, then the response is `422 invalid_request` listing only the location and type of each error, never the submitted value.
 - Given provider output longer than the output limit, then it is truncated and `truncated` is `true`.
 

@@ -11,8 +11,10 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
+from starlette.types import Scope
 
 from llm_gateway import __version__
+from llm_gateway.body_limit import BodyLimitMiddleware
 from llm_gateway.errors import GatewayError
 from llm_gateway.logging_setup import ACCESS_LOGGER, configure_logging
 from llm_gateway.prompts import SUMMARIZE_VERSION, render_summarize
@@ -48,6 +50,17 @@ def _error(status: int, code: str, message: str, request_id: str, **extra: objec
     return JSONResponse({"error": body}, status_code=status)
 
 
+def _body_too_large(request_id: str) -> JSONResponse:
+    return _error(413, "payload_too_large", "Request body is too large", request_id)
+
+
+def _body_cut_off(scope: Scope) -> JSONResponse:
+    """413 for a body that passed the limit while being read; closing stops the upload."""
+    response = _body_too_large(scope["state"]["request_id"])
+    response.headers["connection"] = "close"
+    return response
+
+
 def flatten_messages(messages: Sequence[ChatMessage]) -> tuple[str | None, str]:
     """Map a chat transcript onto the gateway's (system, prompt) pair.
 
@@ -73,6 +86,9 @@ def create_app(*, chain: ProviderChain | None = None, settings: Settings | None 
 
     app = FastAPI(title="LLM Gateway", version=__version__, lifespan=lifespan)
 
+    # Added first so that the access middleware wraps it: the 413 is logged and gets an id.
+    app.add_middleware(BodyLimitMiddleware, max_bytes=cfg.max_body_bytes, too_large=_body_cut_off)
+
     @app.middleware("http")
     async def access(
         request: Request, call_next: Callable[[Request], Awaitable[Response]]
@@ -84,9 +100,7 @@ def create_app(*, chain: ProviderChain | None = None, settings: Settings | None 
         started = time.perf_counter()
         declared = request.headers.get("content-length", "")
         if declared.isdigit() and int(declared) > cfg.max_body_bytes:
-            response: Response = _error(
-                413, "payload_too_large", "Request body is too large", request_id
-            )
+            response: Response = _body_too_large(request_id)
         else:
             try:
                 response = await call_next(request)
