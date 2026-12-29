@@ -300,3 +300,29 @@ def test_ready_reports_each_breaker_state(make_client: MakeClient, clock: Clock)
     providers[0].mode = "ok"
     generate(client)
     assert breakers(client) == {"p0": "closed", "p1": "closed"}
+
+
+def test_probe_is_capped_by_the_retry_deadline(clock: Clock) -> None:
+    async def scenario() -> None:
+        primary = Gated()
+        primary.gate.clear()  # hangs
+        chain = ProviderChain(
+            [primary, FakeProvider("backup")],
+            timeout_s=30.0,
+            breaker_threshold=1,
+            breaker_cooldown_s=30.0,
+            clock=clock,
+            retry=RetryPolicy(max_attempts=3, deadline_s=0.05),
+        )
+        async with asyncio.timeout(2.0):
+            await chain.run(REQ)
+            clock.now += 31
+            primary.calls = 0
+            result = await chain.run(REQ)
+        assert primary.calls == 1
+        assert [(a.provider, a.outcome) for a in result.attempts] == [
+            ("primary", "timeout"),
+            ("backup", "ok"),
+        ]
+
+    asyncio.run(scenario())

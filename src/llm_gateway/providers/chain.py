@@ -4,7 +4,7 @@ import asyncio
 import math
 import time
 from collections.abc import Awaitable, Callable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from llm_gateway.errors import (
     GatewayError,
@@ -77,7 +77,7 @@ class ProviderChain:
     not each individual try. Rejections and provider faults are never retried.
 
     After the cooldown the breaker is half-open: one request probes the provider with a single
-    try and the others skip it until that probe ends.
+    try (still capped by ``deadline_s``) and the others skip it until that probe ends.
     """
 
     def __init__(
@@ -131,7 +131,7 @@ class ProviderChain:
                 attempts.append(Attempt(name, "circuit_open"))
                 continue
             try:
-                policy = RetryPolicy() if permit.probe else self._retry
+                policy = replace(self._retry, max_attempts=1) if permit.probe else self._retry
                 started = self._clock()
                 for attempt_no in range(1, policy.max_attempts + 1):
                     timeout_s = self._timeout_s

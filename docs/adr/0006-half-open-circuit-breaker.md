@@ -11,7 +11,7 @@ When the cooldown elapsed, the breaker simply closed again with a failure count 
 - Each provider's breaker is `closed`, `open` or `half_open`. It becomes `half_open` when the cooldown of an open breaker elapses.
 - In `half_open` exactly one request, the probe, calls the provider. The others skip it with `circuit_open`; they do not wait for the probe.
 - A probe that succeeds closes the breaker and resets the count. A probe that fails (timeout, retryable error or provider fault) reopens it for a full cooldown at once.
-- The probe is a single try: `RetryPolicy` does not apply to it.
+- The probe is a single try: it is never retried, but the retry deadline still caps it.
 - A probe that ends without a verdict (rejected request, cancellation, unexpected exception) frees the slot and leaves the breaker `half_open`, so the next request probes. The slot is released in a `finally` block.
 - Calls admitted before the breaker last opened or closed are ignored when they finish: a straggler cannot open, close or reset it.
 - `/ready` reports each state under `breakers`. Reading it never probes, and `status` stays `ready` whatever the states are.
