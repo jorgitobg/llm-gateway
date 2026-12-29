@@ -10,7 +10,7 @@ from typing import Any
 import httpx
 import pytest
 
-from llm_gateway.errors import ProviderFault, ProviderUnavailable
+from llm_gateway.errors import ProviderFault, ProviderTruncated, ProviderUnavailable
 from llm_gateway.providers import (
     CompletionRequest,
     FakeProvider,
@@ -39,7 +39,8 @@ def run(message: Any, finish: str = "tool_calls", tools: bool = True) -> tuple[A
     def handler(request: httpx.Request) -> httpx.Response:
         sent.append(json.loads(request.content))
         return httpx.Response(
-            200, json={"choices": [{"message": message, "finish_reason": finish}]}
+            200,
+            content=json.dumps({"choices": [{"message": message, "finish_reason": finish}]}),
         )
 
     provider = OpenAICompatProvider(
@@ -99,7 +100,7 @@ def test_non_text_content_beside_tool_calls_is_a_provider_fault() -> None:
 
 
 def test_tool_calls_cut_by_the_token_budget_are_not_returned() -> None:
-    with pytest.raises(ProviderUnavailable):
+    with pytest.raises(ProviderTruncated):
         run({"content": None, "tool_calls": [CALL]}, "length")
 
 
@@ -116,3 +117,20 @@ def test_fake_provider_scripts_exactly_one_tool_call() -> None:
     assert isinstance(asyncio.run(provider.complete(plain)), str)
     assert asyncio.run(provider.complete(with_tools)) == ToolCalls((call,))
     assert isinstance(asyncio.run(provider.complete(with_tools)), str)
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        {"tool_calls": [_fn(arguments="\ud800")]},
+        {"tool_calls": [{**CALL, "id": "\ud800"}]},
+        {"tool_calls": [CALL], "content": "\ud800"},
+        {"content": "\ud800"},
+        {"tool_calls": [_fn(name="bad name")]},
+        {"tool_calls": [_fn(name="n" * 65)]},
+        {"tool_calls": [_fn(name="lookup\n")]},
+    ],
+)
+def test_unforwardable_upstream_replies_are_provider_faults(message: dict[str, Any]) -> None:
+    with pytest.raises(ProviderFault):
+        run(message)

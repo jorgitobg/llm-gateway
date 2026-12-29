@@ -76,7 +76,7 @@ def _transcript_chars(messages: Sequence[dict[str, Any]], tools: Sequence[dict[s
     """Characters a chat request would send upstream: text, call ids and arguments, schemas."""
     total = 0
     for message in messages:
-        total += len(message.get("content") or "") + len(message.get("tool_call_id", ""))
+        total += len(message.get("content") or "") + len(message.get("tool_call_id") or "")
         for call in message.get("tool_calls") or ():
             function = call["function"]
             total += len(call["id"]) + len(function["name"]) + len(function["arguments"])
@@ -144,8 +144,10 @@ def create_app(*, chain: ProviderChain | None = None, settings: Settings | None 
 
     @app.exception_handler(GatewayError)
     async def _gateway(request: Request, exc: GatewayError) -> JSONResponse:
-        attempts: tuple[Attempt, ...] = getattr(exc, "attempts", ())
-        request.state.attempts = [a.outcome for a in attempts]
+        # Errors raised after a provider answered carry none: keep what _run recorded.
+        attempts: tuple[Attempt, ...] | None = getattr(exc, "attempts", None)
+        if attempts is not None:
+            request.state.attempts = [a.outcome for a in attempts]
         return _error(exc.status, exc.code, exc.message, request.state.request_id)
 
     async def _run(request: Request, completion: CompletionRequest) -> ChainResult:
@@ -225,7 +227,7 @@ def create_app(*, chain: ProviderChain | None = None, settings: Settings | None 
             raise GatewayError(422, "streaming_not_supported", "Streaming is not supported")
         if len(body.messages) > cfg.max_messages or len(body.tools or ()) > cfg.max_tools:
             raise GatewayError(413, "payload_too_large", "Too many messages or tools")
-        messages = tuple(m.model_dump(exclude_unset=True) for m in body.messages)
+        messages = tuple(m.forwardable() for m in body.messages)
         tools = tuple(t.model_dump(exclude_unset=True) for t in body.tools or ())
         if _transcript_chars(messages, tools) > cfg.max_prompt_chars:
             raise GatewayError(413, "payload_too_large", "Request exceeds the configured limit")

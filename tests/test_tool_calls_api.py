@@ -12,7 +12,16 @@ import pytest
 from fastapi.testclient import TestClient
 
 from llm_gateway.app import create_app
-from llm_gateway.providers import FakeProvider, OpenAICompatProvider, ProviderChain, ToolCall
+from llm_gateway.providers import (
+    CompletionRequest,
+    FakeProvider,
+    OpenAICompatProvider,
+    ProviderChain,
+    ToolCall,
+    ToolCalls,
+)
+from llm_gateway.providers.base import Reply
+from llm_gateway.providers.chain import RetryPolicy
 from llm_gateway.settings import Settings
 
 MARKER = "ZX-TOOL-ARG-5519"
@@ -197,3 +206,84 @@ def test_tool_arguments_never_reach_any_log(caplog: pytest.LogCaptureFixture) ->
         logger.propagate = False
     text = json.dumps([r.__dict__ for r in caplog.records], default=str)
     assert caplog.records and MARKER not in text
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        {"role": "system", "content": "s", "tool_call_id": None, "tool_calls": None},
+        {"role": "user", "content": "u", "tool_call_id": None},
+        {"role": "assistant", "content": "a", "tool_calls": None, "refusal": None},
+    ],
+)
+def test_explicit_nulls_are_accepted_and_not_forwarded(message: dict[str, Any]) -> None:
+    sent: list[Any] = []
+    client = client_for(upstream([{"message": {"content": "ok"}}], sent))
+    assert post(client, messages=[message, USER]).status_code == 200
+    expected = {"role": message["role"], "content": message["content"]}
+    assert sent[0]["messages"] == [expected, USER]
+
+
+def test_echoed_tool_call_message_keeps_null_content_and_drops_refusal() -> None:
+    sent: list[Any] = []
+    client = client_for(upstream([{"message": {"content": "ok"}}], sent))
+    echoed = {**ASSISTANT, "refusal": None, "tool_call_id": None}
+    assert post(client, messages=[USER, echoed, RESULT]).status_code == 200
+    assert sent[0]["messages"] == [USER, ASSISTANT, RESULT]
+
+
+@pytest.mark.parametrize(
+    "message", [{**USER, "refusal": None}, {"role": "assistant", "content": "a", "refusal": "no"}]
+)
+def test_only_a_null_assistant_refusal_is_accepted(message: dict[str, Any]) -> None:
+    assert post(client_for(FakeProvider()), messages=[message, USER]).status_code == 422
+
+
+def test_cut_tool_calls_do_not_count_against_the_breaker() -> None:
+    cut = {"message": {"content": None, "tool_calls": [CALL]}, "finish_reason": "length"}
+    fine = {"message": {"content": "ok"}, "finish_reason": "stop"}
+    sent: list[Any] = []
+    backup = FakeProvider("backup")
+    chain = ProviderChain(
+        [upstream([cut, cut, fine], sent), backup], timeout_s=1.0, breaker_threshold=1,
+        retry=RetryPolicy(max_attempts=3),
+    )  # fmt: skip
+    client = TestClient(create_app(chain=chain, settings=Settings()))
+    for _ in range(2):
+        response = post(client, tools=[TOOL], max_tokens=1)
+        assert response.status_code == 422
+        assert response.json()["error"]["code"] == "tool_calls_truncated"
+    assert post(client, tools=[TOOL]).json()["model"] == "openai-compatible"
+    assert len(sent) == 3 and backup.calls == 0
+
+
+@pytest.mark.parametrize(
+    ("reply", "code"),
+    [
+        (ToolCall("c1", "lookup", "x" * 100), "upstream_response_too_large"),
+        (None, "upstream_invalid_response"),
+    ],
+)
+def test_access_log_keeps_attempts_when_the_reply_is_refused(
+    reply: ToolCall | None, code: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    logger = logging.getLogger("llm_gateway.access")
+    if reply:
+        client = client_for(FakeProvider(tool_call=reply), max_output_chars=50)
+        path, body = "/v1/chat/completions", {"messages": [USER], "tools": [TOOL]}
+    else:
+
+        class Unasked(FakeProvider):
+            async def complete(self, request: CompletionRequest) -> Reply:
+                return ToolCalls((ToolCall("c1", "lookup", ARGS),))
+
+        client = client_for(Unasked())
+        path, body = "/v1/generate", {"prompt": "p"}
+    logger.propagate = True
+    try:
+        with caplog.at_level(logging.INFO, "llm_gateway.access"):
+            assert client.post(path, json=body).json()["error"]["code"] == code
+    finally:
+        logger.propagate = False
+    events = [r.__dict__["event"] for r in caplog.records if "event" in r.__dict__]
+    assert events[-1]["attempts"] == ["ok"]

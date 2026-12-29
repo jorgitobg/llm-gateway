@@ -20,8 +20,13 @@ Add `POST /v1/chat/completions`, a deliberately small subset:
   alongside for providers that cannot use messages (the offline fake).
 - tool calls come back with `finish_reason: "tool_calls"`; `arguments` is passed through as a string,
   neither parsed nor checked against the schema. The gateway never executes a tool.
-- malformed upstream tool calls are a provider fault (no retry, next provider). Tool calls cut off by the
-  token budget are a retryable failure.
+- malformed upstream tool calls are a provider fault (no retry, next provider). Upstream tool names
+  must match the same pattern as request tool names, and text that cannot be encoded as UTF-8 is a provider fault.
+- tool calls cut off by the token budget (`finish_reason: "length"`) are never returned: `422 tool_calls_truncated`,
+  attempt outcome `truncated`. No retry, no fallback and no circuit breaker count: the caller's `max_tokens`
+  (or the output cap) causes it, so a healthy provider must not be taken out of rotation for it.
+- explicit `null` `tool_call_id` / `tool_calls`, and an assistant's `refusal: null`, are accepted and not
+  forwarded (assistant `content: null` is).
 - `max_tokens` can lower, never raise, the configured output cap.
 - bounds: message count (`LLM_GATEWAY_MAX_MESSAGES`, 100), number of tools (`LLM_GATEWAY_MAX_TOOLS`, 32)
   and total characters (`LLM_GATEWAY_MAX_PROMPT_CHARS`: all content, call ids, names, arguments and tool

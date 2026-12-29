@@ -12,6 +12,7 @@ from llm_gateway.errors import (
     ProviderFault,
     ProviderRejected,
     ProviderTimeout,
+    ProviderTruncated,
 )
 from llm_gateway.providers.base import CompletionRequest, Provider, Reply
 
@@ -19,7 +20,8 @@ from llm_gateway.providers.base import CompletionRequest, Provider, Reply
 @dataclass(frozen=True, slots=True)
 class Attempt:
     provider: str
-    outcome: str  # ok | timeout | unavailable | provider_fault | rejected | circuit_open
+    # ok | timeout | unavailable | provider_fault | rejected | truncated | circuit_open
+    outcome: str
 
 
 @dataclass(frozen=True, slots=True)
@@ -68,6 +70,7 @@ class ProviderChain:
     Retryable failures (timeout, 5xx, 429, bad response) move on to the next provider.
     So does a provider fault (401, 403, 404), which is never retried on the same provider.
     A rejection (400, 413, 422 and other 4xx) stops the chain: it is about the request itself.
+    So do tool calls cut off by the token budget, which leave the breaker untouched.
 
     With a ``RetryPolicy`` of more than one attempt, a transient failure (timeout or retryable
     error) is first retried on the same provider, within the policy's attempt and deadline
@@ -139,6 +142,10 @@ class ProviderChain:
                 except ProviderFault:
                     attempts.append(Attempt(name, "provider_fault"))
                     break
+                except ProviderTruncated as error:
+                    # The request's token budget: no retry, no fallback, no breaker count.
+                    attempts.append(Attempt(name, "truncated"))
+                    raise _TruncatedError(tuple(attempts)) from error
                 except ProviderError as error:
                     if isinstance(error, ProviderRejected) or not error.retryable:
                         attempts.append(Attempt(name, "rejected"))
@@ -172,4 +179,12 @@ class AllProvidersFailed(GatewayError):
 class _RejectedError(GatewayError):
     def __init__(self, attempts: tuple[Attempt, ...]) -> None:
         super().__init__(502, "upstream_rejected", "The upstream provider rejected the request")
+        self.attempts = attempts
+
+
+class _TruncatedError(GatewayError):
+    def __init__(self, attempts: tuple[Attempt, ...]) -> None:
+        super().__init__(
+            422, "tool_calls_truncated", "Tool calls did not fit in the output token budget"
+        )
         self.attempts = attempts

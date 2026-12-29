@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from typing import Any, cast
 
 import httpx
@@ -8,9 +9,20 @@ from llm_gateway.errors import (
     ProviderFault,
     ProviderRejected,
     ProviderTimeout,
+    ProviderTruncated,
     ProviderUnavailable,
 )
 from llm_gateway.providers.base import CompletionRequest, Reply, ToolCall, ToolCalls
+from llm_gateway.schemas import TOOL_NAME
+
+
+def _encodable(text: str) -> bool:
+    """False for lone surrogates, which JSON can carry but no response can."""
+    try:
+        text.encode("utf-8")
+    except UnicodeEncodeError:
+        return False
+    return True
 
 
 def _parse_tool_calls(raw: object, content: object) -> ToolCalls:
@@ -30,9 +42,17 @@ def _parse_tool_calls(raw: object, content: object) -> ToolCalls:
         if kind != "function" or not all(isinstance(value, str) for value in fields):
             raise fault
         call = ToolCall(*fields)
-        if not call.id or not call.name or any(call.id == other.id for other in calls):
+        if not all(_encodable(value) for value in fields):
+            raise fault
+        if (
+            not call.id
+            or not re.fullmatch(TOOL_NAME, call.name)
+            or any(call.id == other.id for other in calls)
+        ):
             raise fault
         calls.append(call)
+    if content is not None and not _encodable(content):
+        raise fault
     return ToolCalls(tuple(calls), content)
 
 
@@ -106,7 +126,7 @@ class OpenAICompatProvider:
             raise ProviderUnavailable("upstream returned an unusable response") from error
         if has_calls:
             if finish == "length":  # the arguments may be cut off: never hand them out
-                raise ProviderUnavailable("upstream cut tool calls (token budget exhausted)")
+                raise ProviderTruncated("upstream cut tool calls (token budget exhausted)")
             return _parse_tool_calls(tool_calls, content)
         if content is None or (isinstance(content, str) and not content.strip()):
             # Reasoning models can spend the whole token budget thinking and return no text.
@@ -114,6 +134,8 @@ class OpenAICompatProvider:
             raise ProviderUnavailable(f"upstream returned no text ({reason})")
         if not isinstance(content, str):
             raise ProviderUnavailable("upstream returned an unusable response")
+        if not _encodable(content):
+            raise ProviderFault("upstream returned unencodable text")
         return content
 
     async def aclose(self) -> None:

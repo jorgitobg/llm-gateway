@@ -14,7 +14,7 @@ from pydantic import (
 )
 
 MAX_JSON_DEPTH = 32
-_TOOL_NAME = r"^[A-Za-z0-9_-]{1,64}$"
+TOOL_NAME = r"^[A-Za-z0-9_-]{1,64}$"
 
 
 def _not_blank(value: str) -> str:
@@ -84,7 +84,7 @@ class ToolCallMessage(BaseModel):
 
 class FunctionDefinition(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    name: str = Field(pattern=_TOOL_NAME)
+    name: str = Field(pattern=TOOL_NAME)
     description: str | None = None
     parameters: dict[str, Any] | None = None
     strict: bool | None = None
@@ -104,11 +104,23 @@ class ChatMessage(BaseModel):
     content: str | None = None
     tool_calls: list[ToolCallMessage] | None = Field(default=None, min_length=1)
     tool_call_id: str | None = Field(default=None, min_length=1)
+    # SDK messages echo ``"refusal": null``: accepted, never forwarded.
+    refusal: None = Field(default=None, exclude=True)
+
+    def forwardable(self) -> dict[str, Any]:
+        """The message as sent upstream: what the caller set, minus null tool fields."""
+        data = self.model_dump(exclude_unset=True)
+        for key in ("tool_calls", "tool_call_id"):
+            if data.get(key) is None:
+                data.pop(key, None)
+        return data
 
     @model_validator(mode="after")
     def _fields_match_the_role(self) -> ChatMessage:
         if self.tool_calls is not None and self.role != "assistant":
             raise ValueError("only assistant messages carry tool_calls")
+        if "refusal" in self.model_fields_set and self.role != "assistant":
+            raise ValueError("only assistant messages carry refusal")
         if (self.tool_call_id is not None) != (self.role == "tool"):
             raise ValueError("tool_call_id belongs to tool messages, which require it")
         if self.role == "tool":
