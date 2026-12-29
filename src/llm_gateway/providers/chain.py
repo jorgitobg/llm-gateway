@@ -4,7 +4,7 @@ import asyncio
 import math
 import time
 from collections.abc import Awaitable, Callable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from llm_gateway.errors import (
     GatewayError,
@@ -14,6 +14,7 @@ from llm_gateway.errors import (
     ProviderTimeout,
 )
 from llm_gateway.providers.base import CompletionRequest, Provider
+from llm_gateway.providers.breaker import BreakerState, CircuitBreaker
 
 
 @dataclass(frozen=True, slots=True)
@@ -74,6 +75,9 @@ class ProviderChain:
     bounds; every try is recorded as its own ``Attempt``. The breaker counts the final outcome
     of a provider for a request (one failure after retries are exhausted, one success reset),
     not each individual try. Rejections and provider faults are never retried.
+
+    After the cooldown the breaker is half-open: one request probes the provider with a single
+    try (still capped by ``deadline_s``) and the others skip it until that probe ends.
     """
 
     def __init__(
@@ -91,13 +95,15 @@ class ProviderChain:
             raise ValueError("at least one provider is required")
         self._providers = tuple(providers)
         self._timeout_s = timeout_s
-        self._threshold = breaker_threshold
-        self._cooldown_s = breaker_cooldown_s
         self._clock = clock
         self._retry = retry or RetryPolicy()
         self._sleep = sleep
-        self._failures = {p.name: 0 for p in providers}
-        self._open_until = {p.name: 0.0 for p in providers}
+        self._breakers = {
+            p.name: CircuitBreaker(
+                threshold=breaker_threshold, cooldown_s=breaker_cooldown_s, clock=clock
+            )
+            for p in providers
+        }
 
     @property
     def retry(self) -> RetryPolicy:
@@ -107,11 +113,8 @@ class ProviderChain:
     def provider_names(self) -> tuple[str, ...]:
         return tuple(p.name for p in self._providers)
 
-    def _record_failure(self, name: str) -> None:
-        self._failures[name] += 1
-        if self._failures[name] >= self._threshold:
-            self._open_until[name] = self._clock() + self._cooldown_s
-            self._failures[name] = 0
+    def breaker_states(self) -> dict[str, BreakerState]:
+        return {name: breaker.state for name, breaker in self._breakers.items()}
 
     def _may_retry(self, started: float, policy: RetryPolicy) -> bool:
         if policy.deadline_s is None:
@@ -122,38 +125,43 @@ class ProviderChain:
         attempts: list[Attempt] = []
         for provider in self._providers:
             name = provider.name
-            if self._open_until[name] > self._clock():
+            breaker = self._breakers[name]
+            permit = breaker.acquire()
+            if permit is None:
                 attempts.append(Attempt(name, "circuit_open"))
                 continue
-            policy = self._retry
-            started = self._clock()
-            for attempt_no in range(1, policy.max_attempts + 1):
-                timeout_s = self._timeout_s
-                if policy.deadline_s is not None:
-                    timeout_s = min(timeout_s, started + policy.deadline_s - self._clock())
-                try:
-                    async with asyncio.timeout(timeout_s):
-                        text = await provider.complete(request)
-                except (TimeoutError, ProviderTimeout):
-                    outcome = "timeout"
-                except ProviderFault:
-                    attempts.append(Attempt(name, "provider_fault"))
-                    break
-                except ProviderError as error:
-                    if isinstance(error, ProviderRejected) or not error.retryable:
-                        attempts.append(Attempt(name, "rejected"))
-                        raise _RejectedError(tuple(attempts)) from error
-                    outcome = "unavailable"
-                else:
-                    self._failures[name] = 0
-                    attempts.append(Attempt(name, "ok"))
-                    return ChainResult(text, name, tuple(attempts))
-                attempts.append(Attempt(name, outcome))
-                if attempt_no == policy.max_attempts or not self._may_retry(started, policy):
-                    break
-                if policy.backoff_s > 0:
-                    await self._sleep(policy.backoff_s)
-            self._record_failure(name)
+            try:
+                policy = replace(self._retry, max_attempts=1) if permit.probe else self._retry
+                started = self._clock()
+                for attempt_no in range(1, policy.max_attempts + 1):
+                    timeout_s = self._timeout_s
+                    if policy.deadline_s is not None:
+                        timeout_s = min(timeout_s, started + policy.deadline_s - self._clock())
+                    try:
+                        async with asyncio.timeout(timeout_s):
+                            text = await provider.complete(request)
+                    except (TimeoutError, ProviderTimeout):
+                        outcome = "timeout"
+                    except ProviderFault:
+                        attempts.append(Attempt(name, "provider_fault"))
+                        break
+                    except ProviderError as error:
+                        if isinstance(error, ProviderRejected) or not error.retryable:
+                            attempts.append(Attempt(name, "rejected"))
+                            raise _RejectedError(tuple(attempts)) from error
+                        outcome = "unavailable"
+                    else:
+                        breaker.success(permit)
+                        attempts.append(Attempt(name, "ok"))
+                        return ChainResult(text, name, tuple(attempts))
+                    attempts.append(Attempt(name, outcome))
+                    if attempt_no == policy.max_attempts or not self._may_retry(started, policy):
+                        break
+                    if policy.backoff_s > 0:
+                        await self._sleep(policy.backoff_s)
+                breaker.failure(permit)
+            finally:
+                breaker.release(permit)  # no-op once success or failure has settled it
         raise AllProvidersFailed(tuple(attempts))
 
     async def aclose(self) -> None:

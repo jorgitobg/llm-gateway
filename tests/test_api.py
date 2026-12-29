@@ -12,7 +12,11 @@ from tests.conftest import Clock, MakeClient
 def test_health_and_ready(make_client: MakeClient) -> None:
     client, _ = make_client("ok", "ok")
     assert client.get("/health").json()["status"] == "ok"
-    assert client.get("/ready").json() == {"status": "ready", "providers": ["p0", "p1"]}
+    assert client.get("/ready").json() == {
+        "status": "ready",
+        "providers": ["p0", "p1"],
+        "breakers": {"p0": "closed", "p1": "closed"},
+    }
 
 
 def test_generate_happy_path(make_client: MakeClient) -> None:

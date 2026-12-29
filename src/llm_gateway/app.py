@@ -155,7 +155,8 @@ def create_app(*, chain: ProviderChain | None = None, settings: Settings | None 
 
     @app.get("/ready")
     async def ready() -> dict[str, object]:
-        return {"status": "ready", "providers": list(active.provider_names)}
+        names = list(active.provider_names)
+        return {"status": "ready", "providers": names, "breakers": active.breaker_states()}
 
     @app.post("/v1/generate", response_model=CompletionResponse)
     async def generate(request: Request, body: GenerateRequest) -> CompletionResponse:
